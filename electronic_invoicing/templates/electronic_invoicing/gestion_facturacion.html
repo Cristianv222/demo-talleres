@@ -1,0 +1,734 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}Gestión de Facturación Electrónica | OPENMOTORS{% endblock %}
+
+{% block extra_css %}
+<style>
+    .sri-card {
+        border: none;
+        border-radius: 12px;
+        box-shadow: 0 4px 20px rgba(0,0,0,0.08);
+        transition: transform 0.3s ease;
+        margin-bottom: 1.5rem;
+    }
+    .sri-card:hover {
+        transform: translateY(-5px);
+    }
+    .status-badge {
+        padding: 0.5rem 1rem;
+        border-radius: 50px;
+        font-weight: 600;
+        font-size: 0.8rem;
+    }
+    .status-autorizado { background: #e8f5e9; color: #2e7d32; }
+    .status-rechazado { background: #ffebee; color: #c62828; }
+    .status-generado { background: #e3f2fd; color: #1565c0; }
+    .status-error { background: #fff3e0; color: #ef6c00; }
+    
+    .nav-tabs-custom {
+        border-bottom: 2px solid #f0f0f0;
+        gap: 1.5rem;
+    }
+    .nav-tabs-custom .nav-link {
+        border: none;
+        padding: 1rem 0;
+        color: #6c757d;
+        font-weight: 500;
+        position: relative;
+    }
+    .nav-tabs-custom .nav-link.active {
+        color: var(--primary);
+        background: none;
+    }
+    .nav-tabs-custom .nav-link.active::after {
+        content: '';
+        position: absolute;
+        bottom: -2px;
+        left: 0;
+        width: 100%;
+        height: 2px;
+        background: var(--primary);
+    }
+    
+    .monitor-table th {
+        background: #f8f9fa;
+        text-transform: uppercase;
+        font-size: 0.75rem;
+        letter-spacing: 0.5px;
+        color: #6c757d;
+        border: none;
+    }
+    .monitor-table td {
+        vertical-align: middle;
+        font-size: 0.9rem;
+        border-color: #f8f9fa;
+    }
+    
+    .empty-state {
+        text-align: center;
+        padding: 3rem;
+        color: #adb5bd;
+    }
+    .empty-state i {
+        font-size: 4rem;
+        margin-bottom: 1rem;
+    }
+
+    /* Glassmorphism effect for active rows */
+    .row-updating {
+        animation: pulse-update 2s infinite;
+    }
+    @keyframes pulse-update {
+        0% { background-color: rgba(67, 97, 238, 0); }
+        50% { background-color: rgba(67, 97, 238, 0.05); }
+        100% { background-color: rgba(67, 97, 238, 0); }
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-4">
+    <!-- Header -->
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h2 class="fw-bold mb-1">Centro de Facturación Electrónica</h2>
+            <p class="text-muted"><i class="bi bi-shield-check"></i> Conexión activa con el SRI Ecuador</p>
+        </div>
+        <div class="d-flex gap-2">
+            <span class="badge {% if config.ambiente == 2 %}bg-success{% else %}bg-warning{% endif %} p-2">
+                Ambiente: {% if config.ambiente == 2 %}PRODUCCIÓN{% else %}PRUEBAS{% endif %}
+            </span>
+            <span id="wsStatus" class="badge bg-danger p-2">Monitor: Desconectado</span>
+        </div>
+    </div>
+
+    <!-- Tabs Layout -->
+    <ul class="nav nav-tabs nav-tabs-custom mb-4" id="sriTabs" role="tablist">
+        <li class="nav-item" role="presentation">
+            <button class="nav-link active" id="config-tab" data-bs-toggle="tab" data-bs-target="#config" type="button" role="tab">
+                <i class="bi bi-gear-wide-connected me-1"></i> Configuración SRI
+            </button>
+        </li>
+
+        <li class="nav-item" role="presentation">
+            <button class="nav-link" id="puntos-tab" data-bs-toggle="tab" data-bs-target="#puntos" type="button" role="tab">
+                <i class="bi bi-shop me-1"></i> Puntos de Emisión
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link" id="certificados-tab" data-bs-toggle="tab" data-bs-target="#certificados" type="button" role="tab">
+                <i class="bi bi-key me-1"></i> Firma Electrónica
+            </button>
+        </li>
+    </ul>
+
+    <div class="tab-content" id="sriTabsContent">
+        <!-- 1. CONFIGURATION TAB -->
+        <div class="tab-pane fade show active" id="config" role="tabpanel">
+            <div class="row">
+                <div class="col-md-8">
+                    <div class="card sri-card">
+                        <div class="card-header bg-white py-3">
+                            <h5 class="mb-0 fw-bold">Parámetros Tributarios</h5>
+                        </div>
+                        <div class="card-body">
+                            <form id="sriConfigForm">
+                                <div class="row mb-3">
+                                    <div class="col-md-6">
+                                        <label class="form-label small fw-bold">Razón Social</label>
+                                        <input type="text" class="form-control" name="razon_social" value="{{ config.razon_social|default:'' }}">
+                                    </div>
+                                    <div class="col-md-6">
+                                        <label class="form-label small fw-bold">Nombre Comercial</label>
+                                        <input type="text" class="form-control" name="nombre_comercial" value="{{ config.nombre_comercial|default:'' }}">
+                                    </div>
+                                </div>
+                                <div class="row mb-3">
+                                    <div class="col-md-4">
+                                        <label class="form-label small fw-bold">RUC</label>
+                                        <input type="text" class="form-control" name="ruc" value="{{ config.ruc|default:'' }}">
+                                    </div>
+                                    <div class="col-md-8">
+                                        <label class="form-label small fw-bold">Dirección Matriz</label>
+                                        <input type="text" class="form-control" name="direccion_matriz" value="{{ config.direccion_matriz|default:'' }}">
+                                    </div>
+                                </div>
+                                <div class="row mb-3">
+                                    <div class="col-md-4">
+                                        <label class="form-label small fw-bold">Nro Contribuyente Especial</label>
+                                        <input type="text" class="form-control" name="contribuyente_especial" value="{{ config.contribuyente_especial|default:'' }}">
+                                    </div>
+                                    <div class="col-md-4">
+                                        <label class="form-label small fw-bold">Res. Agente Retención</label>
+                                        <input type="text" class="form-control" name="agente_retencion" value="{{ config.agente_retencion|default:'' }}">
+                                    </div>
+                                    <div class="col-md-4">
+                                        <label class="form-label small fw-bold">Ambiente SRI</label>
+                                        <select class="form-select" name="ambiente">
+                                            <option value="1" {% if config.ambiente == 1 %}selected{% endif %}>PRUEBAS (Desarrollo)</option>
+                                            <option value="2" {% if config.ambiente == 2 %}selected{% endif %}>PRODUCCIÓN (Real)</option>
+                                        </select>
+                                    </div>
+                                </div>
+                                <div class="d-flex gap-4 mb-4">
+                                    <div class="form-check form-switch">
+                                        <input class="form-check-input" type="checkbox" name="obligado_contabilidad" {% if config.obligado_contabilidad %}checked{% endif %}>
+                                        <label class="form-check-label small fw-bold">Obligado a llevar Contabilidad</label>
+                                    </div>
+                                    <div class="form-check form-switch">
+                                        <input class="form-check-input" type="checkbox" name="regimen_rimpe" {% if config.regimen_rimpe %}checked{% endif %}>
+                                        <label class="form-check-label small fw-bold">Régimen RIMPE</label>
+                                    </div>
+                                </div>
+                                <button type="button" onclick="saveSriConfig()" class="btn btn-primary px-4 py-2">
+                                    <i class="bi bi-save me-1"></i> Guardar Cambios
+                                </button>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-md-4">
+                    <div class="card sri-card bg-light border-0">
+                        <div class="card-body">
+                            <h6 class="fw-bold mb-3">Ayuda SRI</h6>
+                            <p class="small text-muted">
+                                Estos datos deben coincidir <strong>exactamente</strong> con los registrados en su ficha simplificada del RUC. Cualquier error aquí causará rechazos inmediatos por el SRI.
+                            </p>
+                            <hr>
+                            <p class="small fw-bold mb-1">URLs WebServices SRI:</p>
+                            <ul class="small text-muted ps-3">
+                                <li>Recepcion: {{ config.wsdl_recepcion_pruebas|truncatechars:30 }}</li>
+                                <li>Autorizacion: {{ config.wsdl_autorizacion_pruebas|truncatechars:30 }}</li>
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 3. PUNTOS DE EMISION TAB -->
+        <div class="tab-pane fade" id="puntos" role="tabpanel">
+            <div class="d-flex justify-content-between align-items-center mb-4">
+                <h5 class="fw-bold mb-0">Establecimientos y Puntos de Emisión</h5>
+                <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#modalPunto">
+                    <i class="bi bi-plus-circle me-1"></i> Nuevo Punto de Emisión
+                </button>
+            </div>
+            <div class="row g-4">
+                {% for p in puntos %}
+                <div class="col-md-4">
+                    <div class="card sri-card {% if p.activo %}border-primary{% endif %}">
+                        <div class="card-body p-4">
+                            <div class="d-flex justify-content-between align-items-start mb-2">
+                                <div class="display-6 fw-bold text-primary">{{ p.establecimiento }}-{{ p.punto_emision }}</div>
+                                <div class="d-flex align-items-center gap-2">
+                                    <button class="btn btn-sm btn-outline-secondary border-0" 
+                                            onclick="openEditPunto({
+                                                id: '{{ p.id }}', 
+                                                est: '{{ p.establecimiento }}', 
+                                                punto: '{{ p.punto_emision }}', 
+                                                dir: '{{ p.direccion_establecimiento|escapejs }}', 
+                                                seq: '{{ p.ultimo_secuencial }}'
+                                            })" title="Editar Configuración">
+                                        <i class="bi bi-pencil"></i>
+                                    </button>
+                                    <button class="btn btn-sm btn-outline-danger border-0" 
+                                            onclick="eliminarPunto({{ p.id }}, '{{ p.establecimiento }}-{{ p.punto_emision }}')" 
+                                            title="Eliminar Punto de Emisión">
+                                        <i class="bi bi-trash"></i>
+                                    </button>
+                                    <div class="form-check form-switch">
+                                        <input class="form-check-input" type="checkbox" role="switch" 
+                                               id="switch-{{ p.id }}" {% if p.activo %}checked{% endif %}
+                                               onchange="togglePunto({{ p.id }})">
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="text-muted small mb-3">
+                                <i class="bi bi-geo-alt me-1"></i> {{ p.direccion_establecimiento|default:"Sin dirección registrada" }}
+                            </div>
+                            <hr>
+                            <div class="mb-3">
+                                <label class="small fw-bold text-muted d-block mb-1">PRÓXIMO SECUENCIAL</label>
+                                <div class="input-group">
+                                    <input type="number" id="seq-{{ p.id }}" class="form-control form-control-lg text-center fw-bold" value="{{ p.ultimo_secuencial }}">
+                                    <button class="btn btn-dark" onclick="updateSecuencial({{ p.id }})">
+                                        <i class="bi bi-arrow-repeat"></i>
+                                    </button>
+                                </div>
+                                <small class="text-muted">Formato SRI: {{ p.establecimiento }}-{{ p.punto_emision }}-{{ p.ultimo_secuencial|add:1|stringformat:"09d" }}</small>
+                            </div>
+                            <div id="badge-{{ p.id }}" class="badge {% if p.activo %}bg-success{% else %}bg-danger{% endif %} w-100 p-2">
+                                {% if p.activo %}ACTIVO PARA FACTURACIÓN{% else %}INACTIVO{% endif %}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                {% empty %}
+                <div class="col-12 text-center py-5">
+                    <div class="empty-state">
+                        <i class="bi bi-shop"></i>
+                        <p>No hay puntos de emisión configurados. Cree uno para empezar a facturar.</p>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+
+        <!-- 4. SIGNATURE TAB -->
+        <div class="tab-pane fade" id="certificados" role="tabpanel">
+            <div class="row">
+                <div class="col-md-6">
+                    <div class="card sri-card">
+                        <div class="card-header bg-white py-3">
+                            <h5 class="mb-0 fw-bold">Certificado de Firma Electrónica</h5>
+                        </div>
+                        <div class="card-body">
+                            {% for cert in certificados %}
+                            <div class="d-flex align-items-center gap-3 p-3 bg-light rounded mb-3">
+                                <div class="bg-primary text-white p-3 rounded">
+                                    <i class="bi bi-patch-check-fill fs-2"></i>
+                                </div>
+                                <div>
+                                    <h6 class="fw-bold mb-0">{{ cert.nombre_titular|default:"Firma Empresa" }}</h6>
+                                    <p class="small text-muted mb-0">Expira: {{ cert.fecha_vencimiento|date:"d/m/Y" }}</p>
+                                    <span class="badge {% if cert.activo %}bg-success{% else %}bg-secondary{% endif %}">
+                                        {% if cert.activo %}Activo{% else %}Inactivo{% endif %}
+                                    </span>
+                                </div>
+                            </div>
+                            {% empty %}
+                            <div class="alert alert-warning">
+                                <i class="bi bi-exclamation-triangle"></i> No hay firmas electrónicas cargadas.
+                            </div>
+                            {% endfor %}
+                            
+                            <hr class="my-4">
+                            
+                            <h6 class="fw-bold mb-3">Subir Nuevo Certificado</h6>
+                            <form id="uploadCertForm">
+                                <div class="mb-3">
+                                    <label class="form-label small fw-bold">Archivo de Firma (.p12, .pfx)</label>
+                                    <input class="form-control" type="file" id="archivo_p12" name="archivo_p12" accept=".p12,.pfx" required>
+                                </div>
+                                <div class="mb-3">
+                                    <label class="form-label small fw-bold">Contraseña de la Firma</label>
+                                    <div class="input-group">
+                                        <input type="password" class="form-control" id="cert_password" name="password" required placeholder="Escriba la clave proporcionada por la entidad certificadora">
+                                        <button class="btn btn-outline-secondary" type="button" onclick="const p = document.getElementById('cert_password'); p.type = p.type === 'password' ? 'text' : 'password';">
+                                            <i class="bi bi-eye"></i>
+                                        </button>
+                                    </div>
+                                    <div class="form-text mt-1 text-muted" style="font-size: 0.75rem;">
+                                        <i class="bi bi-shield-lock text-success mb-1 d-inline-block"></i> La contraseña viaja encriptada y se almacena bajo encriptación de grado militar (Fernet 256 bits). Ni siquiera los administradores del sistema pueden verla.
+                                    </div>
+                                </div>
+                                <button type="button" onclick="uploadCertificado()" class="btn btn-success px-4" id="btnUploadCert">
+                                    <i class="bi bi-cloud-arrow-up me-1"></i> Subir y Activar Certificado
+                                </button>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="col-md-6">
+                    <div class="card sri-card bg-light border-0 h-100">
+                        <div class="card-body">
+                            <h6 class="fw-bold mb-3">Seguridad y Privacidad</h6>
+                            <p class="small text-muted mb-2">
+                                <strong>Encriptación de Grado Militar:</strong> Utilizamos algoritmos de cifrado simétrico (Fernet) respaldado por la clave secreta de la base de datos para almacenar su contraseña.
+                            </p>
+                            <p class="small text-muted mb-2">
+                                <strong>Acceso Estricto:</strong> Solo el servicio de firma desatendida, durante el proceso automático de autorización de facturas, puede "desencriptar" momentáneamente la clave en memoria para el SRI.
+                            </p>
+                            <p class="small text-muted mb-0">
+                                <strong>¿Perdió su clave?</strong> Nosotros no podemos recuperarla. Deberá subir el certificado `.p12` nuevamente e ingresar la clave correcta.
+                            </p>
+                            <hr class="dashed">
+                            <div class="text-center pt-2">
+                                <i class="bi bi-shield-check display-4 text-success opacity-50"></i>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- MODAL NUEVO PUNTO -->
+<div class="modal fade" id="modalPunto" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow-lg" style="border-radius: 15px;">
+            <div class="modal-header bg-primary text-white border-0" style="border-radius: 15px 15px 0 0;">
+                <h5 class="modal-title fw-bold"><i class="bi bi-shop me-2"></i>Nuevo Punto de Emisión</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-4">
+                <form id="formPunto">
+                    <div class="row mb-3">
+                        <div class="col-6">
+                            <label class="form-label small fw-bold">Establecimiento (ej: 001)</label>
+                            <input type="text" class="form-control" name="establecimiento" placeholder="001" maxlength="3" required>
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small fw-bold">Punto Emisión (ej: 001)</label>
+                            <input type="text" class="form-control" name="punto_emision" placeholder="001" maxlength="3" required>
+                        </div>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label small fw-bold">Dirección del Punto</label>
+                        <input type="text" class="form-control" name="direccion_establecimiento" placeholder="Av. Amazonas y Colón..." required>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label small fw-bold">Próximo Secuencial (Inicio)</label>
+                        <input type="number" class="form-control" name="ultimo_secuencial" value="0">
+                        <div class="form-text">Si pone 0, la primera factura será la 000000001.</div>
+                    </div>
+                </form>
+            </div>
+            <div class="modal-footer border-0 p-4 pt-0">
+                <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" onclick="crearPunto()" class="btn btn-primary px-4">
+                    <i class="bi bi-check-circle me-1"></i> Crear y Activar
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- MODAL EDITAR PUNTO -->
+<div class="modal fade" id="modalEditPunto" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header border-0 p-4 pb-0">
+                <h5 class="modal-title fw-bold">Editar Punto de Emisión</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-4">
+                <form id="formEditPunto">
+                    <input type="hidden" id="edit_punto_id" name="id">
+                    <div class="row g-3 mb-3">
+                        <div class="col-6">
+                            <label class="form-label small fw-bold">Establecimiento (3 dígitos)</label>
+                            <input type="text" class="form-control" id="edit_establecimiento" name="establecimiento" maxlength="3" required placeholder="001">
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small fw-bold">Punto (3 dígitos)</label>
+                            <input type="text" class="form-control" id="edit_punto_emision" name="punto_emision" maxlength="3" required placeholder="001">
+                        </div>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label small fw-bold">Dirección del Punto</label>
+                        <input type="text" class="form-control" id="edit_direccion" name="direccion_establecimiento" required>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label small fw-bold">Próximo Secuencial</label>
+                        <input type="number" class="form-control" id="edit_ultimo_secuencial" name="ultimo_secuencial">
+                        <div class="form-text">Si pone 49, el siguiente número será el 50.</div>
+                    </div>
+                </form>
+            </div>
+            <div class="modal-footer border-0 p-4 pt-0">
+                <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" onclick="guardarEdicionPunto()" class="btn btn-primary px-4">
+                    <i class="bi bi-save me-1"></i> Guardar Cambios
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+{% endblock %}
+
+{% block extra_js %}
+<script>
+    // ========== CONFIGURATION API ==========
+    async function saveSriConfig() {
+        const form = document.getElementById('sriConfigForm');
+        const formData = new FormData(form);
+        const data = Object.fromEntries(formData.entries());
+        
+        // Checkboxes
+        data.obligado_contabilidad = form.querySelector('[name="obligado_contabilidad"]').checked;
+        data.regimen_rimpe = form.querySelector('[name="regimen_rimpe"]').checked;
+
+        try {
+            const resp = await fetch("{% url 'electronic_invoicing:guardar_config' %}", {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRFToken': '{{ csrf_token }}'
+                },
+                body: JSON.stringify(data)
+            });
+            const res = await resp.json();
+            if (res.status === 'success') {
+                alert('✅ Configuración guardada correctamente');
+                window.location.reload();
+            } else {
+                alert('❌ Error: ' + res.message);
+            }
+        } catch (e) {
+            alert('❌ Error de comunicación');
+        }
+    }
+
+    async function updateSecuencial(id) {
+        const val = document.getElementById('seq-' + id).value;
+        try {
+            const resp = await fetch("{% url 'electronic_invoicing:actualizar_secuencial' %}", {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRFToken': '{{ csrf_token }}'
+                },
+                body: JSON.stringify({id: id, ultimo_secuencial: val})
+            });
+            const res = await resp.json();
+            if (res.status === 'success') {
+                alert('✅ Secuencial actualizado');
+            } else {
+                alert('❌ Error: ' + res.message);
+            }
+        } catch (e) {
+            alert('❌ Error de comunicación');
+        }
+    }
+
+    async function crearPunto() {
+        const form = document.getElementById('formPunto');
+        if (!form.checkValidity()) {
+            form.reportValidity();
+            return;
+        }
+
+        const formData = new FormData(form);
+        const data = Object.fromEntries(formData.entries());
+
+        try {
+            const resp = await fetch("{% url 'electronic_invoicing:crear_punto' %}", {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRFToken': '{{ csrf_token }}'
+                },
+                body: JSON.stringify(data)
+            });
+            const res = await resp.json();
+            if (res.status === 'success') {
+                alert('✅ ' + res.message);
+                window.location.reload();
+            } else {
+                alert('❌ Error: ' + res.message);
+            }
+        } catch (e) {
+            alert('❌ Error de comunicación');
+        }
+    }
+
+    async function togglePunto(id) {
+        try {
+            const resp = await fetch("{% url 'electronic_invoicing:toggle_punto' %}", {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRFToken': '{{ csrf_token }}'
+                },
+                body: JSON.stringify({id: id})
+            });
+            const res = await resp.json();
+            if (res.status === 'success') {
+                // El reload es lo más seguro para actualizar visualmente todos los switches
+                window.location.reload();
+            } else {
+                alert('❌ Error: ' + res.message);
+                // Si falla, volvemos el switch a su estado original (solo visualmente hasta el refresh)
+                const sw = document.getElementById('switch-' + id);
+                sw.checked = !sw.checked;
+            }
+        } catch (e) {
+            alert('❌ Error de comunicación');
+        }
+    }
+
+    // ========== UPLOAD CERTIFICADO ==========
+    async function uploadCertificado() {
+        const form = document.getElementById('uploadCertForm');
+        if (!form.checkValidity()) {
+            form.reportValidity();
+            return;
+        }
+
+        const btn = document.getElementById('btnUploadCert');
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> Subiendo y Encriptando...';
+
+        const formData = new FormData(form);
+
+        try {
+            const resp = await fetch("{% url 'electronic_invoicing:subir_certificado' %}", {
+                method: 'POST',
+                headers: {
+                    'X-CSRFToken': '{{ csrf_token }}'
+                },
+                body: formData
+            });
+            const res = await resp.json();
+            if (res.status === 'success') {
+                alert('✅ ' + res.message);
+                window.location.reload();
+            } else {
+                alert('❌ Error: ' + res.message);
+                btn.disabled = false;
+                btn.innerHTML = '<i class="bi bi-cloud-arrow-up me-1"></i> Subir y Activar Certificado';
+            }
+        } catch (e) {
+            alert('❌ Error de comunicación con el servidor');
+            btn.disabled = false;
+            btn.innerHTML = '<i class="bi bi-cloud-arrow-up me-1"></i> Subir y Activar Certificado';
+        }
+    }
+
+    async function reintentarFactura(id) {
+        const btn = document.getElementById('btn-retry-' + id);
+        if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = '<span class="spinner-border spinner-border-sm" role="status"></span>';
+        }
+
+        try {
+            const resp = await fetch(`/electronic-invoicing/reintentar/factura/${id}/`, {
+                method: 'POST',
+                headers: {
+                    'X-CSRFToken': '{{ csrf_token }}'
+                }
+            });
+            const res = await resp.json();
+            if (res.status === 'success') {
+                console.log('✅ Reintento exitoso:', res.message);
+                // El monitor WebSocket se encargará de actualizar el progreso visualmente
+            } else {
+                alert('❌ Error: ' + res.message);
+                if (btn) {
+                    btn.disabled = false;
+                    btn.innerHTML = '<i class="bi bi-arrow-clockwise"></i>';
+                }
+            }
+        } catch (e) {
+            console.error('Error en reintento:', e);
+            alert('❌ Error de comunicación');
+            if (btn) {
+                btn.disabled = false;
+                btn.innerHTML = '<i class="bi bi-arrow-clockwise"></i>';
+            }
+        }
+    }
+
+    function openEditPunto(data) {
+        document.getElementById('edit_punto_id').value = data.id;
+        document.getElementById('edit_establecimiento').value = data.est;
+        document.getElementById('edit_punto_emision').value = data.punto;
+        document.getElementById('edit_direccion').value = data.dir;
+        document.getElementById('edit_ultimo_secuencial').value = data.seq;
+        
+        const modal = new bootstrap.Modal(document.getElementById('modalEditPunto'));
+        modal.show();
+    }
+
+    async function guardarEdicionPunto() {
+        const form = document.getElementById('formEditPunto');
+        if (!form.checkValidity()) {
+            form.reportValidity();
+            return;
+        }
+
+        const formData = new FormData(form);
+        const data = Object.fromEntries(formData.entries());
+
+        try {
+            const resp = await fetch("{% url 'electronic_invoicing:editar_punto' %}", {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRFToken': '{{ csrf_token }}'
+                },
+                body: JSON.stringify(data)
+            });
+            const res = await resp.json();
+            if (res.status === 'success') {
+                alert('✅ ' + res.message);
+                window.location.reload();
+            } else {
+                alert('❌ Error: ' + res.message);
+            }
+        } catch (e) {
+            alert('❌ Error de comunicación');
+        }
+    }
+
+    async function eliminarPunto(id, codigo) {
+        if (!confirm(`¿Está seguro de que desea eliminar el punto de emisión ${codigo}?`)) {
+            return;
+        }
+        try {
+            const resp = await fetch("{% url 'electronic_invoicing:eliminar_punto' %}", {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRFToken': '{{ csrf_token }}'
+                },
+                body: JSON.stringify({id: id})
+            });
+            const res = await resp.json();
+            if (res.status === 'success') {
+                alert('✅ ' + res.message);
+                window.location.reload();
+            } else {
+                alert('❌ Error: ' + res.message);
+            }
+        } catch (e) {
+            alert('❌ Error de comunicación');
+        }
+    }
+
+    // ========== WEBSOCKETS MONITOR ==========
+    let monitorSocket = null;
+
+    function connectMonitor() {
+        const wsProtocol = window.location.protocol === 'https:' ? 'wss://' : 'ws://';
+        const wsUrl = wsProtocol + window.location.host + '/ws/sri/monitor/';
+        
+        console.log('📡 Conectando a monitor SRI:', wsUrl);
+        monitorSocket = new WebSocket(wsUrl);
+
+        monitorSocket.onopen = function() {
+            const statusEl = document.getElementById('wsStatus');
+            if(statusEl) {
+                statusEl.className = 'badge bg-success p-2';
+                statusEl.textContent = 'Monitor: Conectado';
+            }
+        };
+
+        monitorSocket.onmessage = function(e) {
+            const data = JSON.parse(e.data);
+            console.log('🔔 Update Recibido:', data);
+        };
+
+        monitorSocket.onclose = function() {
+            const statusEl = document.getElementById('wsStatus');
+            if(statusEl){
+                statusEl.className = 'badge bg-danger p-2';
+                statusEl.textContent = 'Monitor: Desconectado - Reintentando...';
+            }
+            setTimeout(connectMonitor, 3000);
+        };
+    }
+
+    // Init
+    document.addEventListener('DOMContentLoaded', () => {
+        connectMonitor();
+    });
+</script>
+{% endblock %}
